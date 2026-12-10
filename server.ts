@@ -17,14 +17,24 @@ const PORT = Number(process.env.PORT) || 3000;
 const INLINE_LIMIT_BYTES = 15 * 1024 * 1024; // 15 MB inlineData threshold; larger files use Gemini Files API
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB max upload
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+let cachedAi: GoogleGenAI | null = null;
+function getAi(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY belum dikonfigurasi pada server.');
+  }
+  if (!cachedAi) {
+    cachedAi = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedAi;
+}
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -368,6 +378,7 @@ async function analyzeBufferWithGemini(
 
   let uploadedFileName: string | null = null;
 
+  const ai = getAi();
   const invokeModel = async (parts: Array<{ inlineData?: { mimeType: string; data: string }; fileData?: { fileUri: string; mimeType: string }; text?: string }>) => {
     const response = await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
@@ -649,6 +660,7 @@ async function startServer() {
             .join('\n')
         : '';
 
+      const ai = getAi();
       const response = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
         contents:
@@ -733,6 +745,7 @@ async function startServer() {
         })
         .join('\n\n===\n\n');
 
+      const ai = getAi();
       const response = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
         contents: `Kueri Pencarian Pintar: "${searchQuery.trim()}"\n\nKorpus Dokumen:\n${corpus}`,
@@ -782,21 +795,30 @@ async function startServer() {
     }
   });
 
+  const distDir = path.resolve(process.cwd(), 'dist');
+  let viteMounted = false;
+
   if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
-      app.get('*', (_req: Request, res: Response) => {
-        res.sendFile(path.join(distDir, 'index.html'));
+    try {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
       });
+      app.use(vite.middlewares);
+      viteMounted = true;
+    } catch (viteErr) {
+      if (!fs.existsSync(distDir)) {
+        throw viteErr;
+      }
     }
+  }
+
+  if (!viteMounted && fs.existsSync(distDir)) {
+    app.use(express.static(distDir));
+    app.get('*', (_req: Request, res: Response) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
   }
 
   app.listen(PORT, '0.0.0.0', () => {
