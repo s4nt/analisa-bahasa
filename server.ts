@@ -499,10 +499,11 @@ async function analyzeBufferWithGemini(
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '6mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ ok: true });
+    res.json({ ok: true, service: 'naskah-api' });
   });
 
   // Analyze uploaded local file (.pdf, .docx, .xlsx, .pptx)

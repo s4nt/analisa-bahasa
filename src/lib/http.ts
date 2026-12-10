@@ -2,8 +2,13 @@ export async function parseJsonResponse<T>(res: Response): Promise<T> {
   const rawText = await res.text();
   const trimmed = rawText.trim();
   let endpoint = '';
+  let origin = '';
   try {
-    endpoint = res.url ? new URL(res.url).pathname : '';
+    if (res.url) {
+      const parsedUrl = new URL(res.url);
+      endpoint = parsedUrl.pathname;
+      origin = parsedUrl.host;
+    }
   } catch {
     endpoint = '';
   }
@@ -11,6 +16,26 @@ export async function parseJsonResponse<T>(res: Response): Promise<T> {
 
   if (!trimmed) {
     if (!res.ok) {
+      if (res.status === 404 && endpoint.startsWith('/api/')) {
+        const poweredBy = res.headers.get('x-powered-by') || '';
+        const serverHdr = res.headers.get('server') || '';
+        let backendAlive = false;
+        try {
+          const healthRes = await fetch('/api/health', { method: 'GET', cache: 'no-store' });
+          if (healthRes.ok) {
+            const healthJson = (await healthRes.json().catch(() => null)) as { service?: string } | null;
+            backendAlive = healthJson?.service === 'naskah-api';
+          }
+        } catch {
+          backendAlive = false;
+        }
+
+        if (!backendAlive) {
+          throw new Error(
+            `Layanan backend API belum aktif pada ${origin || 'server ini'} (HTTP 404 pada ${endpoint}${serverHdr ? `, server: ${serverHdr}` : ''}${poweredBy ? `, via: ${poweredBy}` : ''}). Pastikan aplikasi dijalankan melalui server backend (node server.ts) atau lakukan deploy ulang.`
+          );
+        }
+      }
       throw new Error(
         `Permintaan ke layanan${targetLabel} gagal dengan status HTTP ${res.status}. Muat ulang halaman dan coba lagi.`
       );
