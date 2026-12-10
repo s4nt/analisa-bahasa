@@ -37,6 +37,38 @@ function getAi(): GoogleGenAI {
   return cachedAi;
 }
 
+async function withRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await fn();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTransient = /503|UNAVAILABLE|429|RESOURCE_EXHAUSTED|high demand|temporarily/i.test(msg);
+      if (!isTransient || attempt >= maxRetries) {
+        throw err;
+      }
+      const delayMs = 1200 * Math.pow(2, attempt);
+      attempt += 1;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
+function formatGeminiError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  if (/503|UNAVAILABLE|high demand/i.test(raw)) {
+    return 'Layanan AI sedang mengalami lonjakan permintaan sementara. Silakan coba beberapa saat lagi.';
+  }
+  if (/429|RESOURCE_EXHAUSTED/i.test(raw)) {
+    return 'Batas kuota permintaan AI tercapai sementara. Periksa pengaturan kunci API di Settings > Secrets atau coba lagi nanti.';
+  }
+  if (/403|PERMISSION_DENIED|API_KEY_INVALID/i.test(raw)) {
+    return 'Kunci API Gemini tidak valid atau belum memiliki izin. Periksa kunci API di panel Settings > Secrets.';
+  }
+  return raw || fallback;
+}
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_UPLOAD_BYTES },
@@ -381,16 +413,18 @@ async function analyzeBufferWithGemini(
 
   const ai = getAi();
   const invokeModel = async (parts: Array<{ inlineData?: { mimeType: string; data: string }; fileData?: { fileUri: string; mimeType: string }; text?: string }>) => {
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: { parts },
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: ANALYSIS_RESPONSE_SCHEMA,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
-      },
-    });
+    const response = await withRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: { parts },
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: ANALYSIS_RESPONSE_SCHEMA,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+        },
+      })
+    );
     const text = (response.text ?? '{}').trim();
     const parsed = JSON.parse(text) as Partial<DocumentAnalysisPayload>;
     return sanitizeAnalysisPayload(parsed, fileName);
@@ -503,8 +537,7 @@ async function startServer() {
       });
     } catch (err: unknown) {
       console.error('Error in /api/analyze:', err);
-      const message = err instanceof Error ? err.message : 'Terjadi kesalahan saat menganalisis dokumen.';
-      res.status(500).json({ error: message });
+      res.status(500).json({ error: formatGeminiError(err, 'Terjadi kesalahan saat menganalisis dokumen.') });
     }
   });
 
@@ -595,8 +628,7 @@ async function startServer() {
       });
     } catch (err: unknown) {
       console.error('Error in /api/drive/analyze:', err);
-      const message = err instanceof Error ? err.message : 'Gagal menganalisis dokumen dari Google Drive.';
-      res.status(500).json({ error: message });
+      res.status(500).json({ error: formatGeminiError(err, 'Gagal menganalisis dokumen dari Google Drive.') });
     }
   });
 
@@ -662,37 +694,39 @@ async function startServer() {
         : '';
 
       const ai = getAi();
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents:
-          `Konteks Dokumen:\n${formattedContext}\n\n` +
-          (recentHistory ? `Riwayat Percakapan:\n${recentHistory}\n\n` : '') +
-          `Pertanyaan Pengguna: ${question.trim()}`,
-        config: {
-          systemInstruction:
-            'Anda adalah asisten analisis dokumen yang 100% membumi pada konteks dokumen yang diberikan. ' +
-            'Jawab pertanyaan pengguna dalam Bahasa Indonesia secara akurat, padat, dan jelas. ' +
-            'Sertakan rujukan bagian yang relevan di array citations (mis. "Hal. 3", "Slide 2", "Sheet: Keuangan"). ' +
-            'Jika informasi yang ditanyakan tidak terdapat dalam dokumen, katakan secara jujur bahwa informasi tersebut tidak tercantum di dalam dokumen.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              answer: {
-                type: Type.STRING,
-                description: 'Jawaban akurat yang sepenuhnya berdasar pada isi dokumen.',
+      const response = await withRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents:
+            `Konteks Dokumen:\n${formattedContext}\n\n` +
+            (recentHistory ? `Riwayat Percakapan:\n${recentHistory}\n\n` : '') +
+            `Pertanyaan Pengguna: ${question.trim()}`,
+          config: {
+            systemInstruction:
+              'Anda adalah asisten analisis dokumen yang 100% membumi pada konteks dokumen yang diberikan. ' +
+              'Jawab pertanyaan pengguna dalam Bahasa Indonesia secara akurat, padat, dan jelas. ' +
+              'Sertakan rujukan bagian yang relevan di array citations (mis. "Hal. 3", "Slide 2", "Sheet: Keuangan"). ' +
+              'Jika informasi yang ditanyakan tidak terdapat dalam dokumen, katakan secara jujur bahwa informasi tersebut tidak tercantum di dalam dokumen.',
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                answer: {
+                  type: Type.STRING,
+                  description: 'Jawaban akurat yang sepenuhnya berdasar pada isi dokumen.',
+                },
+                citations: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                  description: 'Daftar rujukan lokasi sumber jawaban (maksimal 6 item).',
+                },
               },
-              citations: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: 'Daftar rujukan lokasi sumber jawaban (maksimal 6 item).',
-              },
+              required: ['answer', 'citations'],
             },
-            required: ['answer', 'citations'],
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
+        })
+      );
 
       const parsed = JSON.parse((response.text ?? '{}').trim()) as {
         answer?: string;
@@ -707,8 +741,7 @@ async function startServer() {
       });
     } catch (err: unknown) {
       console.error('Error in /api/ask:', err);
-      const message = err instanceof Error ? err.message : 'Gagal menjawab pertanyaan dokumen.';
-      res.status(500).json({ error: message });
+      res.status(500).json({ error: formatGeminiError(err, 'Gagal menjawab pertanyaan dokumen.') });
     }
   });
 
@@ -747,40 +780,42 @@ async function startServer() {
         .join('\n\n===\n\n');
 
       const ai = getAi();
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Kueri Pencarian Pintar: "${searchQuery.trim()}"\n\nKorpus Dokumen:\n${corpus}`,
-        config: {
-          systemInstruction:
-            'Anda adalah mesin pencari semantik pintar untuk dokumen. Temukan bagian dokumen yang paling relevan dengan maksud/kueri pengguna (termasuk sinonim, istilah bisnis, dan konsep terkait). ' +
-            'Kembalikan maksimal 8 hasil terbaik yang benar-benar ada di dalam korpus.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              results: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    docId: { type: Type.STRING },
-                    docTitle: { type: Type.STRING },
-                    fileType: { type: Type.STRING },
-                    sectionRef: { type: Type.STRING },
-                    heading: { type: Type.STRING },
-                    excerpt: { type: Type.STRING, description: 'Kutipan ringkas relevan dari dokumen.' },
-                    relevanceReason: { type: Type.STRING, description: 'Alasan singkat kecocokan semantik.' },
-                    score: { type: Type.INTEGER, description: 'Skor relevansi 1-100.' },
+      const response = await withRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: `Kueri Pencarian Pintar: "${searchQuery.trim()}"\n\nKorpus Dokumen:\n${corpus}`,
+          config: {
+            systemInstruction:
+              'Anda adalah mesin pencari semantik pintar untuk dokumen. Temukan bagian dokumen yang paling relevan dengan maksud/kueri pengguna (termasuk sinonim, istilah bisnis, dan konsep terkait). ' +
+              'Kembalikan maksimal 8 hasil terbaik yang benar-benar ada di dalam korpus.',
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                results: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      docId: { type: Type.STRING },
+                      docTitle: { type: Type.STRING },
+                      fileType: { type: Type.STRING },
+                      sectionRef: { type: Type.STRING },
+                      heading: { type: Type.STRING },
+                      excerpt: { type: Type.STRING, description: 'Kutipan ringkas relevan dari dokumen.' },
+                      relevanceReason: { type: Type.STRING, description: 'Alasan singkat kecocokan semantik.' },
+                      score: { type: Type.INTEGER, description: 'Skor relevansi 1-100.' },
+                    },
+                    required: ['docId', 'docTitle', 'fileType', 'sectionRef', 'heading', 'excerpt', 'relevanceReason', 'score'],
                   },
-                  required: ['docId', 'docTitle', 'fileType', 'sectionRef', 'heading', 'excerpt', 'relevanceReason', 'score'],
                 },
               },
+              required: ['results'],
             },
-            required: ['results'],
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
+        })
+      );
 
       const parsed = JSON.parse((response.text ?? '{"results":[]}').trim()) as {
         results?: unknown[];
@@ -791,8 +826,7 @@ async function startServer() {
       });
     } catch (err: unknown) {
       console.error('Error in /api/search:', err);
-      const message = err instanceof Error ? err.message : 'Gagal menjalankan pencarian pintar.';
-      res.status(500).json({ error: message });
+      res.status(500).json({ error: formatGeminiError(err, 'Gagal menjalankan pencarian pintar.') });
     }
   });
 
