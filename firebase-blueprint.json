@@ -1,0 +1,200 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile and display preferences isolated per authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "User display name."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "User email address (strictly owner-only)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "User profile avatar URL."
+        },
+        "themePreference": {
+          "type": "string",
+          "enum": ["auto", "light", "dark"],
+          "description": "UI theme mode preference."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "email", "themePreference", "createdAt", "updatedAt"]
+    },
+    "DocumentAnalysis": {
+      "title": "DocumentAnalysis",
+      "description": "Analyzed document record with grounded summary, structured extractions, and indexed sections for smart search.",
+      "type": "object",
+      "properties": {
+        "docId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "fileType": {
+          "type": "string",
+          "enum": ["pdf", "docx", "xlsx", "pptx"]
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "fileSize": {
+          "type": "integer"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["upload", "google_drive"]
+        },
+        "driveFileId": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "executiveSummary": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "keyPoints": {
+          "type": "array",
+          "description": "Bounded list of up to 25 grounded key point strings."
+        },
+        "topics": {
+          "type": "array",
+          "description": "Bounded list of up to 15 topic keyword strings."
+        },
+        "metrics": {
+          "type": "array",
+          "description": "Bounded list of up to 20 structured metric/fact objects."
+        },
+        "tables": {
+          "type": "array",
+          "description": "Bounded list of up to 10 extracted table objects."
+        },
+        "sections": {
+          "type": "array",
+          "description": "Bounded list of up to 35 indexed document sections for smart search."
+        },
+        "starred": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "docId",
+        "ownerId",
+        "title",
+        "fileName",
+        "fileType",
+        "mimeType",
+        "fileSize",
+        "source",
+        "driveFileId",
+        "executiveSummary",
+        "keyPoints",
+        "topics",
+        "metrics",
+        "tables",
+        "sections",
+        "starred",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DocumentMessage": {
+      "title": "DocumentMessage",
+      "description": "Grounded Q&A message anchored to a specific analyzed document.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "docId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant"]
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 15000
+        },
+        "citations": {
+          "type": "array",
+          "description": "Bounded list of up to 12 citation reference strings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["messageId", "ownerId", "docId", "role", "content", "citations", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and theme preference."
+    },
+    "/users/{userId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/DocumentAnalysis" },
+      "description": "User's cloud-synced document analyses and smart search index."
+    },
+    "/users/{userId}/documents/{docId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DocumentMessage" },
+      "description": "Grounded Q&A conversation messages for a document."
+    }
+  }
+}

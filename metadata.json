@@ -1,0 +1,6 @@
+{
+  "name": "Naskah — Analisis & Ringkasan Dokumen Cerdas",
+  "description": "Aplikasi analisis, ringkasan, dan pencarian pintar dokumen PDF, Word, Excel, dan presentasi dengan ekspor PDF/Word, mode gelap otomatis, serta integrasi Google Drive dan cloud.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
