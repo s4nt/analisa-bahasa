@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import multer from 'multer';
@@ -15,7 +15,8 @@ import type {
 
 const PORT = Number(process.env.PORT) || 3000;
 const INLINE_LIMIT_BYTES = 15 * 1024 * 1024; // 15 MB inlineData threshold; larger files use Gemini Files API
-const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB max upload
+const MAX_UPLOAD_BYTES = 30 * 1024 * 1024; // 30 MB direct upload limit (fits Cloud Run 32 MB request cap)
+const MAX_DRIVE_BYTES = 50 * 1024 * 1024; // 50 MB limit when fetched server-side from Google Drive
 
 let cachedAi: GoogleGenAI | null = null;
 function getAi(): GoogleGenAI {
@@ -577,8 +578,8 @@ async function startServer() {
 
       const arrayBuf = await fileRes.arrayBuffer();
       const buffer = Buffer.from(arrayBuf);
-      if (buffer.length > MAX_UPLOAD_BYTES) {
-        res.status(400).json({ error: 'Ukuran berkas melebihi batas maksimum 50 MB.' });
+      if (buffer.length > MAX_DRIVE_BYTES) {
+        res.status(400).json({ error: 'Ukuran berkas Google Drive melebihi batas maksimum 50 MB.' });
         return;
       }
 
@@ -793,6 +794,34 @@ async function startServer() {
       const message = err instanceof Error ? err.message : 'Gagal menjalankan pencarian pintar.';
       res.status(500).json({ error: message });
     }
+  });
+
+  // Ensure unmatched /api/* routes always return JSON instead of HTML
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
+  });
+
+  // Express JSON error handler (catches MulterError, PayloadTooLargeError, etc.)
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const errObj = err as { code?: string; status?: number; type?: string; message?: string };
+    if (errObj?.code === 'LIMIT_FILE_SIZE' || errObj?.type === 'entity.too.large') {
+      res.status(413).json({
+        error: 'Ukuran berkas atau payload melebihi batas maksimum (30 MB untuk unggahan langsung).',
+      });
+      return;
+    }
+    if (req.path.startsWith('/api')) {
+      const status = typeof errObj?.status === 'number' && errObj.status >= 400 ? errObj.status : 500;
+      res.status(status).json({
+        error: errObj?.message || 'Terjadi kesalahan pada server API.',
+      });
+      return;
+    }
+    next(err);
   });
 
   const distDir = path.resolve(process.cwd(), 'dist');

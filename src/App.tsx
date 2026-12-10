@@ -31,6 +31,7 @@ import {
   downloadBlob,
   uploadReportToGoogleDrive,
 } from './lib/exportDoc';
+import { parseJsonResponse } from './lib/http';
 import {
   deleteDocumentAnalysis,
   fetchDocumentMessages,
@@ -350,8 +351,8 @@ export default function App() {
       );
       return;
     }
-    if (file.size > 50 * 1024 * 1024) {
-      setUploadError('Ukuran berkas melebihi batas maksimum 50 MB.');
+    if (file.size > 30 * 1024 * 1024) {
+      setUploadError('Ukuran berkas melebihi batas unggahan langsung 30 MB. Untuk berkas lebih besar, gunakan impor Google Drive.');
       return;
     }
 
@@ -367,14 +368,14 @@ export default function App() {
         method: 'POST',
         body: formData,
       });
-      const data = (await res.json()) as {
+      const data = await parseJsonResponse<{
         fileName?: string;
         fileType?: SupportedFileType;
         mimeType?: string;
         fileSize?: number;
         analysis?: DocumentAnalysisPayload;
         error?: string;
-      };
+      }>(res);
 
       if (!res.ok || !data.analysis) {
         throw new Error(data.error || 'Gagal menganalisis dokumen.');
@@ -414,7 +415,7 @@ export default function App() {
         body: JSON.stringify({ fileId: item.id }),
       });
 
-      const data = (await res.json()) as {
+      const data = await parseJsonResponse<{
         fileName?: string;
         fileType?: SupportedFileType;
         mimeType?: string;
@@ -422,7 +423,7 @@ export default function App() {
         driveFileId?: string;
         analysis?: DocumentAnalysisPayload;
         error?: string;
-      };
+      }>(res);
 
       if (!res.ok || !data.analysis) {
         throw new Error(data.error || 'Gagal menganalisis berkas Google Drive.');
@@ -528,11 +529,11 @@ export default function App() {
       }),
     });
 
-    const data = (await res.json()) as {
+    const data = await parseJsonResponse<{
       answer?: string;
       citations?: string[];
       error?: string;
-    };
+    }>(res);
 
     if (!res.ok || !data.answer) {
       throw new Error(data.error || 'Gagal mendapatkan jawaban dari model.');

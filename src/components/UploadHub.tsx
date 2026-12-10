@@ -104,7 +104,7 @@ export const UploadHub: React.FC<UploadHubProps> = ({
                   Seret dokumen ke area ini atau pilih berkas
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                  PDF · DOCX · XLSX · PPTX · Maks. 50 MB
+                  PDF · DOCX · XLSX · PPTX · Maks. 30 MB (50 MB via Drive)
                 </p>
               </div>
               <button

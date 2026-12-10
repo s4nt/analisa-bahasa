@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight, Loader2, Search, Sparkles } from 'lucide-react';
+import { parseJsonResponse } from '../lib/http';
 import type { DocumentRecord, SmartSearchHit } from '../types';
 
 interface SmartSearchPanelProps {
@@ -131,7 +132,7 @@ export const SmartSearchPanel: React.FC<SmartSearchPanelProps> = ({
           })),
         }),
       });
-      const data = (await res.json()) as { results?: SmartSearchHit[]; error?: string };
+      const data = await parseJsonResponse<{ results?: SmartSearchHit[]; error?: string }>(res);
       if (!res.ok) {
         throw new Error(data.error || 'Gagal menjalankan pencarian semantik.');
       }
